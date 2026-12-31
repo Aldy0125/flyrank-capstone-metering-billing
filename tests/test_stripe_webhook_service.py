@@ -228,3 +228,59 @@ def test_modified_payload_is_rejected(
             payload=modified_payload,
             signature_header=signature,
         )
+
+
+@pytest.mark.parametrize("body", [None, [], True, 42, "event", {}])
+def test_signed_non_event_payload_is_rejected(webhook_secret, body):
+    payload = json.dumps(body).encode("utf-8")
+
+    with pytest.raises(InvalidStripeWebhookPayloadError):
+        verify_stripe_webhook(
+            payload=payload,
+            signature_header=_sign_payload(payload),
+        )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": None},
+        {"id": "  "},
+        {"id": 123},
+        {"type": ["checkout.session.completed"]},
+        {"type": ""},
+        {"created": None},
+        {"created": True},
+        {"created": "1730000000"},
+        {"created": 1730000000.5},
+        {"created": -1},
+        {"created": 10**30},
+        {"data": None},
+        {"data": []},
+        {"data": {}},
+        {"data": {"object": []}},
+        {"data": {"object": None}},
+    ],
+)
+def test_signed_malformed_event_fields_are_rejected(webhook_secret, changes):
+    body = json.loads(_valid_payload())
+    body.update(changes)
+    payload = json.dumps(body).encode("utf-8")
+
+    with pytest.raises(InvalidStripeWebhookPayloadError):
+        verify_stripe_webhook(
+            payload=payload,
+            signature_header=_sign_payload(payload),
+        )
+
+
+def test_malformed_event_with_invalid_signature_is_rejected_as_signature_error(
+    webhook_secret,
+):
+    payload = b"[]"
+
+    with pytest.raises(InvalidStripeWebhookSignatureError):
+        verify_stripe_webhook(
+            payload=payload,
+            signature_header=_sign_payload(payload, secret="whsec_wrong_secret"),
+        )

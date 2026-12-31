@@ -9,9 +9,12 @@ Responsibilities:
 - Reject invalid signatures and payloads.
 """
 
+from datetime import datetime, timezone
+
 from stripe import (
     Event,
     SignatureVerificationError,
+    StripeObject,
     Webhook,
 )
 
@@ -67,7 +70,7 @@ def verify_stripe_webhook(
             Missing or invalid Stripe signature.
 
         InvalidStripeWebhookPayloadError:
-            Empty, malformed, or invalid JSON payload.
+            Empty, malformed, or incomplete event payload.
     """
 
     # 1. Validate raw payload.
@@ -118,9 +121,39 @@ def verify_stripe_webhook(
             "Stripe webhook signature verification failed."
         ) from exc
 
-    except (ValueError, UnicodeDecodeError) as exc:
+    # The SDK may raise TypeError or AttributeError when signed JSON
+    # is not a snapshot event object (for example, a list or null).
+    except (ValueError, TypeError, AttributeError) as exc:
         raise InvalidStripeWebhookPayloadError(
             "Stripe webhook payload is invalid."
+        ) from exc
+
+    # 5. Validate the fields required before registering or processing events.
+    event_id = getattr(event, "id", None)
+    event_type = getattr(event, "type", None)
+    created = getattr(event, "created", None)
+    data = getattr(event, "data", None)
+    obj = getattr(data, "object", None)
+
+    if (
+        not isinstance(event_id, str)
+        or not event_id.strip()
+        or not isinstance(event_type, str)
+        or not event_type.strip()
+        or type(created) is not int
+        or created < 0
+        or not isinstance(obj, (StripeObject, dict))
+    ):
+        raise InvalidStripeWebhookPayloadError(
+            "Stripe webhook event is missing or has invalid required fields."
+        )
+
+    # The synchronization service converts this timestamp to a datetime.
+    try:
+        datetime.fromtimestamp(created, tz=timezone.utc)
+    except (ValueError, OverflowError, OSError) as exc:
+        raise InvalidStripeWebhookPayloadError(
+            "Stripe webhook event timestamp is out of range."
         ) from exc
 
     return event
