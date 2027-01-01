@@ -112,15 +112,32 @@ def _validate_checkout_configuration() -> None:
         ("success_url", success_url),
         ("cancel_url", cancel_url),
     ):
-        parsed = urlparse(value)
+        try:
+            # urlparse alone accepts missing hosts, invalid ports and
+            # credentials, and may also silently remove control characters.
+            if (
+                not isinstance(value, str)
+                or any(
+                    char.isspace() or ord(char) < 32 or ord(char) == 127
+                    for char in value
+                )
+                or "\\" in value
+            ):
+                raise ValueError("Invalid URL characters.")
 
-        if (
-            parsed.scheme not in ("http", "https")
-            or not parsed.netloc
-        ):
+            parsed = urlparse(value)
+            if (
+                parsed.scheme not in ("http", "https")
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.port == 0
+            ):
+                raise ValueError("Invalid URL authority.")
+        except ValueError as exc:
             raise StripeCheckoutConfigurationError(
                 f"Invalid Stripe Checkout {name}."
-            )
+            ) from exc
 
     if "{CHECKOUT_SESSION_ID}" not in success_url:
         raise StripeCheckoutConfigurationError(
